@@ -19,6 +19,27 @@ public class MatcherTests
     public void SingleTokenConcatenatedQuick_MatchNotepad()
         => Assert.Equal(9, Matcher.TryMatch("記事本", Table, "yujndm"));
 
+    [Theory]
+    [InlineData("AyuA", 9)]
+    [InlineData(" \taYuA  ", 9)]
+    [InlineData("ay", null)]
+    [InlineData("ayuadmz", null)]
+    public void ConcatenatedQuick_ConsumesWholeCodesInOrder(string query, int? expected)
+        => Assert.Equal(expected, Matcher.TryMatch("日記日本", Table, query));
+
+    [Fact]
+    public void LongSingleToken_MatchesWithoutEnumeratingEverySplit()
+    {
+        var name = new string('記', 64);
+        var query = string.Concat(Enumerable.Repeat("yu", 64));
+        Assert.Equal(192, Matcher.TryMatch(name, Table, query));
+        Assert.Null(Matcher.TryMatch("Visual Studio", Table, query));
+    }
+
+    [Fact]
+    public async Task NullQuery_ReturnsNoResults()
+        => Assert.Empty(await new Main().QueryAsync(null!, CancellationToken.None));
+
     [Fact]
     public void FullCangjie_MatchNotepad()
         // 記=YRSU(Full=2) 事=JLLN(Full=2) 本=DM(quick==full==DM -> Quick=3)

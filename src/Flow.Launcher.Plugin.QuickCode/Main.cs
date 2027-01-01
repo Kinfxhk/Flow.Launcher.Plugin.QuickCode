@@ -9,6 +9,7 @@ public class Main : IAsyncPlugin, IAsyncReloadable, IContextMenu
 
     private CangjieTable _table = new(new Dictionary<string, string>());
     private readonly StartMenuIndexer _indexer = new();
+    private readonly object _indexLock = new();
     private IReadOnlyList<Shortcut> _shortcuts = Array.Empty<Shortcut>();
     private DateTime _lastIndexUtc = DateTime.MinValue;
 
@@ -18,27 +19,36 @@ public class Main : IAsyncPlugin, IAsyncReloadable, IContextMenu
         return ReloadDataAsync();
     }
 
-    public async Task<List<Result>> QueryAsync(Query query, CancellationToken token)
+    public Task<List<Result>> QueryAsync(Query query, CancellationToken token)
     {
-        if (DateTime.UtcNow - _lastIndexUtc > ReindexInterval)
-            await ReloadDataAsync();
+        var search = query?.Search?.Trim();
+        if (string.IsNullOrEmpty(search))
+            return Task.FromResult(new List<Result>());
 
-        var search = query.Search?.Trim() ?? string.Empty;
-        if (search.Length == 0)
-            return new List<Result>();
-
-        var matches = Matcher.Find(_shortcuts, _table, search);
+        var matches = Matcher.Find(GetShortcuts(forceReload: false), _table, search);
         var results = new List<Result>(matches.Count);
         foreach (var m in matches)
             results.Add(BuildResult(m.Item, _table, m.Score));
-        return results;
+        return Task.FromResult(results);
     }
 
     public Task ReloadDataAsync()
     {
-        _shortcuts = _indexer.Enumerate();
-        _lastIndexUtc = DateTime.UtcNow;
+        GetShortcuts(forceReload: true);
         return Task.CompletedTask;
+    }
+
+    private IReadOnlyList<Shortcut> GetShortcuts(bool forceReload)
+    {
+        lock (_indexLock)
+        {
+            if (forceReload || DateTime.UtcNow - _lastIndexUtc > ReindexInterval)
+            {
+                _shortcuts = _indexer.Enumerate();
+                _lastIndexUtc = DateTime.UtcNow;
+            }
+            return _shortcuts;
+        }
     }
 
     public List<Result> LoadContextMenus(Result selectedResult)
