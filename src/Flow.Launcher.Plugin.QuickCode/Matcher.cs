@@ -23,6 +23,7 @@ public static class Matcher
     public static int? TryMatch(string name, CangjieTable table, string query)
     {
         if (string.IsNullOrWhiteSpace(query)) return null;
+        query = query.Trim();
 
         var han = table.GetHanChars(name);
         var latin = GetLatinWords(name);
@@ -35,27 +36,9 @@ public static class Matcher
             return MaxScore(h, l);
         }
 
-        // Single token (no spaces): match it as quick/full/prefix against the first
-        // Han character, OR as concatenated 速成 codes (try all 1/2-letter splits),
-        // OR as a leading Latin word prefix.
-        int? best = null;
-
-        var single = MatchHan(han, table, new[] { query });
-        if (single is int sv && (best is null || sv > best))
-            best = sv;
-
-        foreach (var segs in SplitQuickCodes(query))
-        {
-            var s = MatchHanQuick(han, table, segs);
-            if (s is int v && (best is null || v > best))
-                best = v;
-        }
-
-        var latinMatch = MatchLatin(latin, new[] { query });
-        if (latinMatch is int lv && (best is null || lv > best))
-            best = lv;
-
-        return best;
+        var single = new[] { query };
+        var best = MaxScore(MatchHan(han, table, single), MatchHanQuick(han, table, query));
+        return MaxScore(best, MatchLatin(latin, single));
     }
 
     /// <summary>Finds and ranks matching shortcuts; higher Score first, shorter names break ties.</summary>
@@ -98,18 +81,20 @@ public static class Matcher
         return quality;
     }
 
-    private static int? MatchHanQuick(IReadOnlyList<string> han, CangjieTable table, IReadOnlyList<string> quickCodes)
+    private static int? MatchHanQuick(IReadOnlyList<string> han, CangjieTable table, ReadOnlySpan<char> query)
     {
-        if (quickCodes.Count > han.Count) return null;
+        // Each character determines its own code length, so there is only one possible split.
         var quality = 0;
-        for (var i = 0; i < quickCodes.Count; i++)
+        foreach (var ch in han)
         {
-            if (!table.TryGetCangjie(han[i], out var code)) return null;
-            if (!string.Equals(quickCodes[i], CangjieTable.ToQuick(code), StringComparison.OrdinalIgnoreCase))
-                return null;
+            if (!table.TryGetCangjie(ch, out var code)) return null;
+            var quick = CangjieTable.ToQuick(code);
+            if (!query.StartsWith(quick, StringComparison.OrdinalIgnoreCase)) return null;
+            query = query[quick.Length..];
             quality += (int)TokenMatchKind.Quick;
+            if (query.IsEmpty) return quality;
         }
-        return quality;
+        return null;
     }
 
     private static TokenMatchKind MatchTokenToChar(string token, string cangjie)
@@ -151,28 +136,6 @@ public static class Matcher
         }
         if (sb.Length > 0) words.Add(sb.ToString());
         return words;
-    }
-
-    private static IEnumerable<IReadOnlyList<string>> SplitQuickCodes(string s)
-    {
-        if (s.Length == 0)
-        {
-            yield return Array.Empty<string>();
-            yield break;
-        }
-        if (s.Length >= 1)
-            foreach (var rest in SplitQuickCodes(s[1..]))
-                yield return Prepend(s[..1], rest);
-        if (s.Length >= 2)
-            foreach (var rest in SplitQuickCodes(s[2..]))
-                yield return Prepend(s[..2], rest);
-    }
-
-    private static IReadOnlyList<string> Prepend(string head, IReadOnlyList<string> tail)
-    {
-        var result = new List<string>(tail.Count + 1) { head };
-        result.AddRange(tail);
-        return result;
     }
 
     private static int? MaxScore(int? a, int? b)

@@ -8,11 +8,11 @@ public sealed class StartMenuIndexer
         var results = new List<Shortcut>();
         var roots = new[]
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs"),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
         };
 
-        foreach (var root in roots)
+        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
             if (Directory.Exists(root))
                 EnumerateDirectory(root, results);
 
@@ -38,17 +38,16 @@ public sealed class StartMenuIndexer
             // Ignore unreadable folders; keep indexing the rest.
         }
 
-        IEnumerable<string> subdirs;
         try
         {
-            subdirs = Directory.EnumerateDirectories(dir);
+            // Skip junctions and directory symlinks, which can point back to an ancestor.
+            var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var sub in Directory.EnumerateDirectories(dir, "*", options))
+                EnumerateDirectory(sub, results);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return;
+            // A folder can become unreadable while advancing the iterator.
         }
-
-        foreach (var sub in subdirs)
-            EnumerateDirectory(sub, results);
     }
 }
